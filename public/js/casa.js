@@ -138,7 +138,7 @@ const CHK = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke=
 function mantRow(id, t) {
   const done = isDone(t), n = nextOf(t), d = daysUntil(n);
   const cls = done ? 'ok' : d < 0 ? 'bad' : 'warn';
-  const who = t.who ? `<span class="who${t.who === user.email ? ' me' : ''}">Para ${esc(whoName(t.who))}</span>` : '';
+  const who = t.who ? `<span class="who${t.who === user.email ? ' mine' : ''}">Para ${esc(whoName(t.who))}</span>` : '';
   const every = (t.every || 1) === 1 ? 'cada ' + unitTxt(1, t.unit) : `cada ${t.every} ${unitTxt(t.every, t.unit)}`;
   let st, meta;
   if (done) {

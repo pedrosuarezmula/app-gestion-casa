@@ -1,6 +1,7 @@
 // Parte 4: gastos. Foto del ticket -> lector de texto (OCR) en el navegador -> revisión -> resumen mensual.
-import {C, data, user, on, put, del, getOne, $, esc, norm, uid, toast, closeSheet, rawSheet, compress, showPhoto,
+import {C, DEMO, data, user, on, put, del, getOne, $, esc, norm, uid, toast, closeSheet, rawSheet, compress, showPhoto,
   CATS, CAT, guess, today, validDay, fmtDay} from './core.js';
+import {parseTicket} from './lib/ticket.js';
 
 const gastos = () => data[C.gastos];
 const eur = n => (Math.round((n || 0) * 100) / 100).toLocaleString('es-ES', {style: 'currency', currency: 'EUR'});
@@ -10,7 +11,7 @@ const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', '
 const ym = d => String(d || '').slice(0, 7);
 const monthName = k => { const [y, m] = k.split('-').map(Number); return MESES[m - 1] + ' ' + y; };
 const shiftMonth = (k, n) => { const [y, m] = k.split('-').map(Number); const d = new Date(y, m - 1 + n, 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
-let month = today().slice(0, 7), openId = null;
+let month = today().slice(0, 7);
 
 /* =================== LECTOR DE TEXTO (OCR) =================== */
 const TESS = 'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.esm.min.js';
@@ -39,90 +40,13 @@ async function prepare(file) {
   return c;
 }
 
-/* =================== INTERPRETAR EL TICKET =================== */
-const STORES = ['Mercadona', 'Lidl', 'Carrefour', 'Dia', 'Alcampo', 'Eroski', 'Aldi', 'Consum', 'Ahorramas', 'Bonarea', 'Hipercor', 'El Corte Ingles',
-  'Supercor', 'Caprabo', 'Gadis', 'Froiz', 'Masymas', 'Coviran', 'Spar', 'Simply', 'Hiber', 'Lupa', 'Family Cash', 'Costco', 'Makro', 'Primaprix',
-  'Ikea', 'Leroy Merlin', 'Decathlon', 'Primor', 'Druni', 'Condis', 'Bon Preu', 'Vegalsa', 'Herbolario', 'Farmacia'];
-const PRICE = /(-?\d{1,4}[.,]\d{2})(?![\d%])/g;
-const money = s => Math.round(parseFloat(s.replace(',', '.')) * 100) / 100;
-const SKIP = /\b(total|subtotal|sub total|iva|base imponible|base|cuota|tarjeta|efectivo|cambio|entregado|devuelto|devolucion|nif|cif|n i f|telefono|tlf|tel|factura|ticket|op|caja|cajero|cajera|www|http|gracias|visa|mastercard|contactless|autorizacion|a pagar|saldo|puntos|club|acumulado|fecha|hora|tienda|s a|s l|s a u|calle|avda|avenida|plaza|descripcion|p unit|precio|importe|articulos|uds|cliente|vendedor|terminal|aid|arc|num|conserve|cambios|horario|socio)\b/;
-const sentence = s => { s = s.toLowerCase().replace(/\s+/g, ' ').trim(); return s.charAt(0).toUpperCase() + s.slice(1); };
-const fixNums = l => l.replace(/(\d)[oO](?=[\d,.]|\b)/g, '$10').replace(/[oO](?=[.,]\d{2}\b)/g, '0').replace(/(\d)[lI|](?=\d)/g, '$11').replace(/(\d) ?, ?(\d{2})\b/g, '$1,$2').replace(/(\d)\. (\d{2})\b/g, '$1.$2');
-
-export function parseTicket(raw) {
-  const lines = String(raw).split(/\r?\n/).map(l => fixNums(l.replace(/[|_~]/g, ' ').replace(/\s+/g, ' ').trim())).filter(l => l.length > 1);
-  // Tienda
-  let store = ''; const head = norm(lines.slice(0, 8).join(' '));
-  for (const s of STORES) if (new RegExp('\\b' + norm(s) + '\\b').test(head)) { store = s; break; }
-  if (!store) { const l = lines.slice(0, 4).find(l => /[a-zñ]{3}/i.test(l) && !/\d{4}/.test(l)); store = l ? sentence(l.replace(/[^\wáéíóúñ .&'-]/gi, '')).slice(0, 40) : ''; }
-  // Fecha
-  let date = '';
-  for (const l of lines) {
-    const m = l.match(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4}|\d{2})\b/);
-    if (m) { const d = +m[1], mo = +m[2], y = m[3].length === 2 ? 2000 + +m[3] : +m[3];
-      if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && y > 2000 && y < 2100) { date = `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`; break; } }
-  }
-  // Total: la primera línea "TOTAL" que no sea de IVA, subtotal o artículos.
-  let total = 0, tIdx = lines.length;
-  for (let i = 0; i < lines.length; i++) {
-    const n = norm(lines[i]);
-    if (/\btota[l1i]\b/.test(n) && !/\b(iva|base|cuota|art|articulos|ahorro|puntos|subtotal|sub total|unidades)\b/.test(n)) {
-      let p = lines[i].match(PRICE);
-      if (!p && lines[i + 1] && !/[a-z]{3}/i.test(lines[i + 1])) p = lines[i + 1].match(PRICE);
-      if (p) { total = Math.abs(money(p[p.length - 1])); tIdx = i; break; }
-    }
-  }
-  // Dónde empiezan los productos: tras la cabecera de columnas, o tras la fecha.
-  let start = 0;
-  const hdr = lines.findIndex((l, i) => i < tIdx && /descripci|art[ií]culo|producto|p\.? ?unit|importe|^eur$/i.test(l));
-  if (hdr >= 0) start = hdr + 1;
-  else { const di = lines.findIndex(l => /\b\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}\b/.test(l)); if (di >= 0 && di < tIdx) start = di + 1; }
-  const items = []; let carry = '';
-  for (let i = start; i < tIdx; i++) {
-    const l = lines[i], n = norm(l), prices = l.match(PRICE) || [];
-    const letters = l.replace(PRICE, '').replace(/\b(kg|eur|x|uds?|u)\b/gi, '').replace(/[^a-záéíóúñü]/gi, '');
-    // Línea de peso o de unidades que completa el producto anterior: "0,850 kg 1,99 €/kg 1,69", "2 x 0,79".
-    const isQtyLine = /^\d+(?:[.,]\d+)?\s*(kg|g|uds?|u)?\s*[x×*]\s*\d/i.test(l) || /(eur|€)\s*\/\s*kg|\/kg\b/i.test(l) || /^\d+[.,]\d{3}\s*kg/i.test(l);
-    if (isQtyLine && letters.length < 6) {
-      const q = l.match(/^(\d+(?:[.,]\d+)?)\s*(kg|g)?/i);
-      const qty = q ? (q[2] ? q[1].replace('.', ',') + ' ' + q[2].toLowerCase() : q[1]) : '';
-      const x = l.match(/^(\d+)\s*[x×*]\s*(\d{1,4}[.,]\d{2})/i);
-      const last = items[items.length - 1];
-      if (x && prices.length === 1) {
-        // "2 x 0,79": ¿cuadra con el producto anterior o con el siguiente? (cada tienda lo pone en un sitio)
-        const prod = Math.round(+x[1] * money(x[2]) * 100) / 100;
-        const nextP = (lines[i + 1] || '').match(PRICE);
-        const fitsPrev = last && Math.abs(last.price - prod) < .015, fitsNext = nextP && Math.abs(money(nextP[nextP.length - 1]) - prod) < .015;
-        if (fitsNext && !fitsPrev) { carry = x[1]; continue; }
-        if (last) { last.qty = x[1]; if (!last.price) last.price = prod; }
-        continue;
-      }
-      if (!last) continue;
-      if (qty) last.qty = qty;
-      // Con dos precios, el último es el importe; con uno solo, suele ser el precio por kilo: solo se usa si falta el importe.
-      if (prices.length > 1 || (prices.length === 1 && !last.price)) last.price = money(prices[prices.length - 1]);
-      continue;
-    }
-    if (SKIP.test(n) || letters.length < 3) continue;
-    let name = l.replace(PRICE, ' ').replace(/\s[A-E]\s*$/, ' ').replace(/[€*#]/g, ' ');
-    let qty = '';
-    const qm = name.match(/^\s*(\d{1,2})\s+(?=[a-záéíóúñ])/i); if (qm) { qty = qm[1]; name = name.slice(qm[0].length); }
-    if (carry) { qty = carry; carry = ''; }
-    name = name.replace(/\s+\d+\s*$/, '').replace(/^[^a-záéíóúñ0-9]+|[^a-záéíóúñ0-9)]+$/gi, '').replace(/\s+/g, ' ').trim();
-    if (name.replace(/[^a-záéíóúñ]/gi, '').length < 3) continue;
-    const price = prices.length ? money(prices[prices.length - 1]) : 0;
-    const disc = /\b(descuento|dto|promo|promocion|cupon|ahorro|rebaja)\b/.test(n) || price < 0;
-    items.push({name: sentence(name).slice(0, 60), qty: qty === '1' ? '' : qty, price: disc ? -Math.abs(price) : price, cat: disc ? 'otros' : guess(name)});
-  }
-  return {store, date, total, items};
-}
-
 /* =================== ESCANEAR =================== */
 function scanSheet() {
   rawSheet(`<h2>Nuevo ticket</h2>
     <div class="scan">
       <label class="btn wide"><input type="file" accept="image/*" capture="environment" id="gCam" hidden>Hacer foto del ticket</label>
       <label class="btn wide ghost"><input type="file" accept="image/*" id="gGal" hidden>Elegir foto de la galería</label>
+      ${DEMO ? '<button type="button" class="btn wide ghost2" id="gDemo">Probar con un ticket de ejemplo</button>' : ''}
       <button type="button" class="lnk" id="gMan">O apuntarlo a mano, sin foto</button>
     </div>
     <div class="prog" id="gProg" hidden><b id="gPT">Preparando…</b><div class="bar"><i id="gPB"></i></div><small id="gPS">La primera vez tarda un poco más: descarga el lector (unos 5 MB).</small></div>
@@ -156,6 +80,10 @@ function scanSheet() {
     }
   };
   $('gCam').onchange = () => go($('gCam').files[0]);
+  if ($('gDemo')) $('gDemo').onclick = async () => {
+    try { const b = await (await fetch(new URL('../demo/ticket-ejemplo.jpg', import.meta.url))).blob(); go(new File([b], 'ticket-ejemplo.jpg', {type: 'image/jpeg'})); }
+    catch (e) { toast('No se pudo cargar el ticket de ejemplo'); }
+  };
   $('gGal').onchange = () => go($('gGal').files[0]);
 }
 
@@ -172,7 +100,7 @@ function review(id, t, photo) {
   const isNew = !id;
   rawSheet(`<h2>${isNew ? 'Revisa el ticket' : 'Editar ticket'}</h2>
     <div class="fg">
-      <label class="half"><span>Tienda</span><input id="gS" value="${esc(t.store || '')}" placeholder="Mercadona, Lidl…"></label>
+      <label class="half"><span>Tienda</span><input id="gS" value="${esc(t.store || '')}" placeholder="Nombre de la tienda"></label>
       <label class="half"><span>Fecha</span><input id="gD" type="date" value="${esc(validDay(t.date) ? t.date : today())}"></label>
       <label class="half"><span>Total del ticket (€)</span><input id="gT" inputmode="decimal" value="${esc(fmtIn(t.total))}" placeholder="0,00"></label>
       <div class="half gph">${photo || (t.foto && id) ? '<button type="button" class="btn ghost wide" id="gPh">Ver foto</button>' : ''}</div>
@@ -229,7 +157,7 @@ function remove(id) {
 
 /* =================== DETALLE =================== */
 function detail(id) {
-  const g = gastos()[id]; if (!g) return; openId = id;
+  const g = gastos()[id]; if (!g) return;
   const byCat = {}; (g.items || []).forEach(i => byCat[i.cat] = (byCat[i.cat] || 0) + i.price);
   rawSheet(`<h2>${esc(g.store)} · ${esc(eur(g.total))}</h2>
     <p class="mt">${esc(fmtDay(g.date))} · ${(g.items || []).length} producto${(g.items || []).length === 1 ? '' : 's'}${g.byName ? ' · subido por ' + esc(g.byName) : ''}</p>
@@ -262,10 +190,10 @@ export function render(ready) {
     h += `<div class="gtot"><span>Gastado en ${esc(monthName(month))}</span><b>${esc(eur(tot))}</b>
       <small>${inM.length} ticket${inM.length === 1 ? '' : 's'}${pct !== null ? ` · ${pct > 0 ? '+' : ''}${pct}% que en ${esc(MESES[+shiftMonth(month, -1).slice(5) - 1])} (${esc(eur(ptot))})` : ''}</small></div>`;
     if (inM.length) {
-      const byCat = {}; let sinDes = 0;
+      const byCat = {}; let sinDes = 0, disc = 0; // los descuentos (líneas negativas) se muestran aparte
       for (const [, g] of inM) {
         const its = g.items || [], s = its.reduce((a, i) => a + i.price, 0);
-        its.forEach(i => byCat[i.cat || 'otros'] = (byCat[i.cat || 'otros'] || 0) + i.price);
+        its.forEach(i => { if (i.price < 0) disc += i.price; else byCat[i.cat || 'otros'] = (byCat[i.cat || 'otros'] || 0) + i.price; });
         if ((g.total || 0) - s > .05) sinDes += g.total - s;
       }
       const rows = Object.entries(byCat).filter(([, v]) => Math.abs(v) > .004).map(([k, v]) => [(CAT[k] || CAT.otros).n, v, (CAT[k] || CAT.otros).c]);
@@ -273,7 +201,7 @@ export function render(ready) {
       rows.sort((a, b) => b[1] - a[1]);
       const max = Math.max(...rows.map(r => r[1]), 1);
       h += `<section class="grp"><div class="gh">Por categoría</div><div class="bars">${rows.map(([n, v, c]) =>
-        `<div class="br"><span class="bl">${esc(n)}</span><span class="bt"><i style="width:${Math.max(1, v / max * 100)}%;background:${c}"></i></span><b>${esc(eur(v))}</b></div>`).join('')}</div></section>`;
+        `<div class="br"><span class="bl">${esc(n)}</span><span class="bt"><i style="width:${Math.max(1, v / max * 100)}%;background:${c}"></i></span><b>${esc(eur(v))}</b></div>`).join('')}${disc < -.004 ? `<p class="mt disc">Descuentos del mes: <b>${esc(eur(disc))}</b> (ya restados del total)</p>` : ''}</div></section>`;
       const bySt = {}; inM.forEach(([, g]) => bySt[g.store] = (bySt[g.store] || 0) + g.total);
       const st = Object.entries(bySt).sort((a, b) => b[1] - a[1]);
       if (st.length > 1) h += `<section class="grp"><div class="gh">Por tienda</div><ul>${st.map(([n, v]) => `<li class="it srow"><div class="tx"><span class="nm">${esc(n)}</span><span class="mt">${Math.round(v / tot * 100)}% del mes</span></div><b class="amt">${esc(eur(v))}</b></li>`).join('')}</ul></section>`;

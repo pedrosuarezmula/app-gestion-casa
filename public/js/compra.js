@@ -1,6 +1,7 @@
 // Parte 1: lista de la compra.
 import {C, data, user, on, put, del, $, esc, norm, key, clean, uid, CATS, CAT, CAT2ZONE, guess, toast, sheet} from './core.js';
 import * as telegram from './telegram.js';
+import {parseAmount} from './lib/cantidad.js';
 
 const CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
 export const DOTS = '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>';
@@ -87,17 +88,6 @@ export function render(ready) {
 
 /* ---------- terminar la compra: todo lo del carro pasa a la despensa ---------- */
 const r2 = n => Math.round(n * 100) / 100;
-const U = {kg: 'kg', kilo: 'kg', kilos: 'kg', g: 'g', gr: 'g', gramos: 'g', l: 'l', litro: 'l', litros: 'l', ml: 'ml', ud: 'ud', uds: 'ud', unidad: 'ud', unidades: 'ud',
-  paquete: 'paquete', paquetes: 'paquete', bote: 'bote', botes: 'bote', botella: 'botella', botellas: 'botella', brik: 'brik', briks: 'brik',
-  lata: 'lata', latas: 'lata', bolsa: 'bolsa', bolsas: 'bolsa', rollo: 'rollo', rollos: 'rollo'};
-// "2" -> 2 ud · "1 kg" -> 1 kg · "500 ml" -> 0,5 l · "" -> 1 ud
-function parseAmount(q) {
-  const m = String(q || '').trim().toLowerCase().match(/^(\d+(?:[.,]\d+)?)\s*([a-záéíóú]+)?/);
-  if (!m) return {n: 1, unit: 'ud'};
-  let n = parseFloat(m[1].replace(',', '.')) || 1, unit = U[m[2]] || 'ud';
-  if (unit === 'ml') { n = n / 1000; unit = 'l'; }
-  return {n: r2(n), unit};
-}
 function finish() {
   const gone = Object.entries(items()).filter(([, v]) => v.done);
   const before = [], created = [];

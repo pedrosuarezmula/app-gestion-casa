@@ -1,5 +1,5 @@
 // Arranque: acceso, navegación entre secciones y cabecera.
-import {A, auth, MODO_PRUEBAS, user, startSync, stopSync, $, toast, put, data, C} from './core.js';
+import {A, auth, DEMO, MODO_PRUEBAS, resetDemo, user, startSync, stopSync, $, toast, put, data, C} from './core.js';
 import * as compra from './compra.js';
 import * as casa from './casa.js';
 import * as recetas from './recetas.js';
@@ -41,7 +41,16 @@ recetas.init(rerender);
 gastos.init(rerender);
 
 /* ---------- estado y acceso ---------- */
-function setState(t) { $('state').textContent = t || ''; $('state').hidden = !t; }
+function setState(t) {
+  if (DEMO && !t) t = 'demo';
+  if (t === 'demo') { // aviso permanente de la demo, con botón para volver a los datos de ejemplo
+    $('state').innerHTML = '<b>Demo</b>: datos de ejemplo guardados solo en tu navegador. Puedes tocarlo todo. <button type="button" id="demoReset">Restablecer</button>';
+    $('state').hidden = false;
+    $('demoReset').onclick = () => toast('¿Volver a los datos de ejemplo? Se pierden tus cambios en la demo.', 'Restablecer', resetDemo);
+    return;
+  }
+  $('state').textContent = t || ''; $('state').hidden = !t;
+}
 function showLogin(msg, err) {
   $('main').hidden = true; $('nav').hidden = true; $('login').hidden = false; $('me').hidden = true;
   $('lgB').hidden = false; $('lgX').hidden = true; $('hg').hidden = true;
@@ -78,7 +87,11 @@ function start() {
   });
 }
 
-if (MODO_PRUEBAS) {
+if (DEMO) {
+  user.uid = 'demo-ana'; user.name = 'Ana'; user.email = 'ana@ejemplo.com';
+  setState('demo');
+  hogares.boot(onHogar);
+} else if (MODO_PRUEBAS) {
   user.uid = 'pruebas'; user.name = 'Pruebas';
   setState('Modo pruebas: sin inicio de sesión. Recuerda desactivarlo en firebase-config.js.');
   hogares.boot(onHogar);

@@ -1,7 +1,7 @@
 // Avisos por Telegram: "Ve a revisar la lista, ya está completa" + enlace a la web.
 // El token del bot se guarda en la base de datos (ajustes/telegram), protegida por las reglas,
 // y no en el código de la web, que es público.
-import {C, $, esc, toast, rawSheet, closeSheet, getOne, put, MODO_PRUEBAS, data, user} from './core.js';
+import {C, $, esc, toast, rawSheet, closeSheet, getOne, put, DEMO, MODO_PRUEBAS, data, user} from './core.js';
 
 const MSG = 'Ve a revisar la lista, ya está completa';
 const link = () => location.origin + location.pathname + '#compra';
@@ -15,6 +15,12 @@ async function loadCfg() {
 }
 // Petición "simple" (formulario): el navegador la envía siempre, aunque luego no deje leer la respuesta.
 async function tg(token, method, params) {
+  if (DEMO) { // la demo no llama a Telegram: simula sus respuestas
+    await new Promise(r => setTimeout(r, 400));
+    if (method === 'getMe') return {username: 'casa_demo_bot'};
+    if (method === 'getUpdates') return [{message: {chat: {id: 1, first_name: 'Ana'}}}, {message: {chat: {id: 2, first_name: 'Luis'}}}];
+    return {message_id: 1};
+  }
   const r = await fetch(`https://api.telegram.org/bot${token}/${method}`, {method: 'POST', body: new URLSearchParams(params || {})});
   const j = await r.json();
   if (!j.ok) { const e = new Error(j.description || 'Error de Telegram'); e.tg = true; e.code = j.error_code; throw e; }
@@ -74,7 +80,7 @@ export async function sendSheet() {
     closeSheet();
     if (bad.length) toast('No se pudo enviar a: ' + bad.join(', '));
     else if (unsure && !ok) toast('Aviso enviado, pero Telegram no ha confirmado la entrega. Comprueba que ha llegado.');
-    else toast(`Aviso enviado por Telegram${to.length > 1 ? ' a ' + to.length + ' chats' : ''} ✓`);
+    else toast(DEMO ? 'Demo: aquí se enviaría el aviso por Telegram ✓ (no sale nada de verdad)' : `Aviso enviado por Telegram${to.length > 1 ? ' a ' + to.length + ' chats' : ''} ✓`);
   };
   if ($('tgGo')) $('tgGo').onclick = () => doSend($('tgGo'));
   if ($('tgForce')) $('tgForce').onclick = () => {
@@ -91,7 +97,7 @@ export async function settings() {
   const c = await loadCfg() || {token: '', bot: '', chats: []};
   let chats = [...(c.chats || [])], bot = c.bot || '';
   rawSheet(`<h2>Conectar Telegram</h2>
-    ${MODO_PRUEBAS ? '<p class="tgw">Estás en modo pruebas: mientras dure, cualquiera con el enlace podría leer el token del bot. Si lo configuras ahora, cuando quites el modo pruebas genera un token nuevo en @BotFather (/revoke) y vuelve a pegarlo aquí.</p>' : ''}
+    ${DEMO ? '<p class="tgw">Demo: no se conecta con Telegram de verdad. Con tu propio bot, estos pasos son los mismos.</p>' : MODO_PRUEBAS ? '<p class="tgw">Estás en modo pruebas: mientras dure, cualquiera con el enlace podría leer el token del bot. Si lo configuras ahora, cuando quites el modo pruebas genera un token nuevo en @BotFather (/revoke) y vuelve a pegarlo aquí.</p>' : ''}
     <ol class="tgsteps">
       <li>En Telegram abre <b>@BotFather</b>, envía <b>/newbot</b> y sigue los pasos (nombre y usuario del bot, que acabe en «bot»).</li>
       <li>Te dará un <b>token</b> (parecido a <code>123456789:AAH…</code>). Pégalo aquí y pulsa «Comprobar».</li>
@@ -104,7 +110,7 @@ export async function settings() {
     <div class="tgc" id="tgL"></div>
     <details class="paste" id="tgMan"><summary>Añadir un chat a mano (por su número)</summary>
       <p class="hint" id="tgManH">Abre este enlace después de escribir al bot y busca <code>"chat":{"id":</code> seguido de un número (en grupos empieza por -).</p>
-      <div class="row"><input id="tgId" placeholder="Número de chat" inputmode="numeric" aria-label="Número de chat"><input id="tgNm" placeholder="Nombre (Juan, Laura…)" aria-label="Nombre del chat"><button type="button" class="btn" id="tgAdd">+</button></div>
+      <div class="row"><input id="tgId" placeholder="Número de chat" inputmode="numeric" aria-label="Número de chat"><input id="tgNm" placeholder="Nombre (Ana, Luis…)" aria-label="Nombre del chat"><button type="button" class="btn" id="tgAdd">+</button></div>
     </details>
     <div class="acts"><button type="button" class="cn" id="tgX">Cancelar</button><button type="button" class="sv" id="tgOk">Guardar</button></div>`);
   const token = () => $('tgT').value.trim();
